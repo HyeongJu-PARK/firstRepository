@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>수업 타이머</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    background: #FFF6EC;
+    color: #4A3B32;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2.5vh;
+    padding: 20px;
+    transition: background 0.5s;
+  }
+  body.done { background: #FFE3E3; }
+
+  h1 { font-size: clamp(24px, 4vw, 44px); font-weight: 800; }
+  h1 span { color: #F28C6B; }
+
+  .ring-wrap { position: relative; width: min(62vh, 85vw); aspect-ratio: 1; }
+  svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .track { fill: none; stroke: #F3E1CF; stroke-width: 18; }
+  .bar {
+    fill: none; stroke: #7CC5A8; stroke-width: 18; stroke-linecap: round;
+    transition: stroke-dashoffset 0.3s linear, stroke 0.5s;
+  }
+  .bar.warn { stroke: #F7B860; }
+  .bar.end  { stroke: #F28C6B; }
+
+  .time {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #display {
+    font-size: min(17vh, 22vw);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -2px;
+  }
+  #msg { font-size: min(4.5vh, 6vw); font-weight: 700; color: #9A8577; min-height: 1.3em; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  button {
+    font-family: inherit;
+    font-size: clamp(18px, 2.4vw, 28px);
+    font-weight: 700;
+    border: none;
+    border-radius: 999px;
+    padding: 0.55em 1.2em;
+    cursor: pointer;
+    background: #FFFFFF;
+    color: #4A3B32;
+    box-shadow: 0 4px 0 #E8D3BF;
+    transition: transform 0.1s, box-shadow 0.1s;
+  }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #E8D3BF; }
+  button.main  { background: #7CC5A8; color: #fff; box-shadow: 0 4px 0 #5EA88B; min-width: 6em; }
+  button.main.pause { background: #F7B860; box-shadow: 0 4px 0 #D99A42; }
+  button.reset { background: #B9A7E0; color: #fff; box-shadow: 0 4px 0 #9A87C4; }
+  button.small { font-size: clamp(16px, 2vw, 22px); padding: 0.45em 1em; }
+
+  body.fullscreen-on h1, body.fullscreen-on .presets, body.fullscreen-on .adjust { display: none; }
+
+  @keyframes wiggle {
+    0%,100% { transform: rotate(0); } 25% { transform: rotate(-3deg); } 75% { transform: rotate(3deg); }
+  }
+  body.done .ring-wrap { animation: wiggle 0.4s ease-in-out 4; }
+</style>
+</head>
+<body>
+
+<h1>⏰ 수업 <span>타이머</span></h1>
+
+<div class="row presets">
+  <button class="small" data-min="1">1분</button>
+  <button class="small" data-min="3">3분</button>
+  <button class="small" data-min="5">5분</button>
+  <button class="small" data-min="10">10분</button>
+  <button class="small" data-min="15">15분</button>
+</div>
+
+<div class="ring-wrap">
+  <svg viewBox="0 0 200 200">
+    <circle class="track" cx="100" cy="100" r="88"></circle>
+    <circle class="bar" id="bar" cx="100" cy="100" r="88"></circle>
+  </svg>
+  <div class="time">
+    <div id="display">05:00</div>
+    <div id="msg">준비됐나요? 🙂</div>
+  </div>
+</div>
+
+<div class="row adjust">
+  <button class="small" data-add="-60">− 1분</button>
+  <button class="small" data-add="-10">− 10초</button>
+  <button class="small" data-add="10">+ 10초</button>
+  <button class="small" data-add="60">+ 1분</button>
+</div>
+
+<div class="row">
+  <button class="main" id="startBtn">시작 ▶</button>
+  <button class="reset" id="resetBtn">처음으로 ↺</button>
+  <button id="fullBtn">크게 보기 ⛶</button>
+</div>
+
+<script>
+  const display = document.getElementById('display');
+  const msg = document.getElementById('msg');
+  const bar = document.getElementById('bar');
+  const startBtn = document.getElementById('startBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const fullBtn = document.getElementById('fullBtn');
+
+  const CIRC = 2 * Math.PI * 88;
+  bar.style.strokeDasharray = CIRC;
+
+  let total = 300;      // 설정한 전체 시간(초)
+  let remain = 300;     // 남은 시간(초)
+  let running = false;
+  let endAt = 0;
+  let timer = null;
+
+  function fmt(sec) {
+    sec = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function draw() {
+    display.textContent = fmt(remain);
+    const ratio = total > 0 ? remain / total : 0;
+    bar.style.strokeDashoffset = CIRC * (1 - ratio);
+    bar.classList.toggle('warn', ratio <= 0.3 && remain > 10);
+    bar.classList.toggle('end', remain <= 10);
+    document.title = (running ? '⏳ ' : '') + fmt(remain) + ' · 수업 타이머';
+  }
+
+  function setTime(sec) {
+    total = remain = Math.max(0, sec);
+    stop();
+    document.body.classList.remove('done');
+    msg.textContent = '준비됐나요? 🙂';
+    draw();
+  }
+
+  function start() {
+    if (remain <= 0) return;
+    running = true;
+    endAt = Date.now() + remain * 1000;
+    startBtn.textContent = '잠깐 ⏸';
+    startBtn.classList.add('pause');
+    msg.textContent = '집중! 💪';
+    timer = setInterval(tick, 200);
+  }
+
+  function stop() {
+    running = false;
+    clearInterval(timer);
+    startBtn.textContent = '시작 ▶';
+    startBtn.classList.remove('pause');
+  }
+
+  function tick() {
+    remain = (endAt - Date.now()) / 1000;
+    if (remain <= 0) {
+      remain = 0;
+      stop();
+      draw();
+      finish();
+      return;
+    }
+    if (remain <= 10) msg.textContent = '거의 다 됐어요! ⏳';
+    draw();
+  }
+
+  function finish() {
+    document.body.classList.add('done');
+    msg.textContent = '시간 끝! 🎉';
+    beep();
+  }
+
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.35, 0.7].forEach((t, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = i === 2 ? 1046 : 784;
+        g.gain.setValueAtTime(0.001, ctx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.3);
+        o.connect(g).connect(ctx.destination);
+        o.start(ctx.currentTime + t);
+        o.stop(ctx.currentTime + t + 0.32);
+      });
+    } catch (e) {}
+  }
+
+  document.querySelectorAll('[data-min]').forEach(b =>
+    b.addEventListener('click', () => setTime(Number(b.dataset.min) * 60)));
+
+  document.querySelectorAll('[data-add]').forEach(b =>
+    b.addEventListener('click', () => {
+      const add = Number(b.dataset.add);
+      if (running) {
+        endAt += add * 1000;
+        total = Math.max(total + add, 1);
+        tick();
+      } else {
+        setTime(Math.ceil(remain) + add);
+      }
+    }));
+
+  startBtn.addEventListener('click', () => running ? stop() : start());
+  resetBtn.addEventListener('click', () => setTime(total));
+
+  fullBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const on = !!document.fullscreenElement;
+    document.body.classList.toggle('fullscreen-on', on);
+    fullBtn.textContent = on ? '작게 보기 ⛶' : '크게 보기 ⛶';
+  });
+
+  // 키보드: 스페이스 = 시작/멈춤, R = 처음으로
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); running ? stop() : start(); }
+    if (e.key === 'r' || e.key === 'R') setTime(total);
+  });
+
+  draw();
+</script>
+</body>
+</html>
